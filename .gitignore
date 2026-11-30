@@ -1,0 +1,12 @@
+# 로컬 검증 스크린샷 (회의 원문이 찍혀 있어 저장소에 올리지 않는다)
+screenshots/
+
+# 로컬 동기화 설정 (syncId · 256비트 열쇠)
+state/
+
+# 로컬 검증 산출물 / 잡동사니
+verify/
+build/
+*.log
+.DS_Store
+__pycache__/

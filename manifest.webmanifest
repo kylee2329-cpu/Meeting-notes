@@ -1,0 +1,20 @@
+{
+  "name": "회의록 · 미팅 노트",
+  "short_name": "회의록",
+  "description": "회의 중에 빠르게 적고, 저장하면 AI가 요약·결정사항·할 일로 정리해 노션에 남기는 회의록. 내용은 이 기기에서 암호화됩니다.",
+  "lang": "ko",
+  "dir": "ltr",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f6f5f1",
+  "theme_color": "#f6f5f1",
+  "categories": ["productivity", "business"],
+  "icons": [
+    { "src": "./assets/icon-192.png?v=1", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./assets/icon-512.png?v=1", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./assets/icon-maskable-512.png?v=1", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "./assets/icon-180.png?v=1", "sizes": "180x180", "type": "image/png", "purpose": "any" }
+  ]
+}

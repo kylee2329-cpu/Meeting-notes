@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="ko" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>회의록 · 미팅 노트</title>
+<meta name="description" content="회의 중에 빠르게 적고, 저장하면 AI가 요약·결정사항·할 일로 정리해 노션에 남기는 회의록. 내용은 이 기기에서 암호화됩니다.">
+<meta name="theme-color" content="#f6f5f1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="회의록">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./assets/favicon.png?v=1">
+<link rel="apple-touch-icon" href="./assets/icon-180.png?v=1">
+<link rel="stylesheet" href="./css/styles.css">
+</head>
+<body>
+<div class="app">
+
+  <header class="top">
+    <div class="top__brand">
+      <span class="top__mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20">
+          <rect x="4" y="3.2" width="16" height="17.6" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/>
+          <path d="M8 8.2h8M8 11.6h8M8 15h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        </svg>
+      </span>
+      <div class="top__titles">
+        <h1 class="top__title">회의록</h1>
+        <p class="top__sub" id="topSub">적으면 AI가 정리해요</p>
+      </div>
+    </div>
+    <div class="top__actions">
+      <button type="button" class="iconbtn" id="btnTheme" aria-label="다크 모드로 전환" title="다크 모드">
+        <svg class="ico ico--sun" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10Zm0-13v2m0 12v2M4 12H2m20 0h-2M5.6 5.6 4.2 4.2m15.6 1.4 1.4-1.4M5.6 18.4l-1.4 1.4M18.4 18.4l1.4 1.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"/></svg>
+        <svg class="ico ico--moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M20.1 14.6A8.5 8.5 0 0 1 9.4 3.9 8.6 8.6 0 1 0 20.1 14.6Z" fill="currentColor"/></svg>
+      </button>
+      <button type="button" class="iconbtn" id="btnMore" aria-label="설정" title="설정">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <g stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none">
+            <path d="M4 8.5h8.5M18.5 8.5H20M4 15.5h1.5M11.5 15.5H20"/>
+          </g>
+          <circle cx="15.5" cy="8.5" r="2.2" fill="currentColor"/>
+          <circle cx="8.5" cy="15.5" r="2.2" fill="currentColor"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <p class="sync" aria-live="polite">
+    <span class="sync__dot" id="syncDot"></span><span id="syncText">불러오는 중…</span>
+    <span class="sync__demo" id="demoChip" hidden>데모</span>
+  </p>
+
+  <div class="searchbar" role="search">
+    <svg class="searchbar__ico" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
+      <circle cx="11" cy="11" r="6.4" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <path d="m16 16 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </svg>
+    <input id="q" type="search" placeholder="제목 · 업체 · 참석자 · 원문 · 할 일 검색" aria-label="회의록 검색"
+           autocomplete="off" enterkeyhint="search">
+    <button type="button" class="searchbar__clear" id="btnQClear" aria-label="검색어 지우기" hidden>✕</button>
+  </div>
+
+  <div class="views" id="viewTabs" role="tablist" aria-label="보기">
+    <button type="button" class="vtab is-on" data-view="meetings" role="tab" aria-selected="true">
+      회의록 <span class="vtab__n" id="nMeetings">0</span>
+    </button>
+    <button type="button" class="vtab" data-view="todos" role="tab" aria-selected="false">
+      할 일 <span class="vtab__n" id="nTodos">0</span>
+    </button>
+  </div>
+
+  <nav class="filters" aria-label="회의록 필터">
+    <div class="chips" id="statusChips" role="group" aria-label="정리 상태">
+      <button type="button" class="chip is-on" data-filter="all">전체</button>
+      <button type="button" class="chip" data-filter="pending">정리 대기 <b id="nPending">0</b></button>
+      <button type="button" class="chip" data-filter="acked">정리 완료 <b id="nAcked">0</b></button>
+      <button type="button" class="chip" data-filter="todo">미완료 할 일 <b id="nTodo">0</b></button>
+    </div>
+    <div class="chips chips--sub" id="vendorChips" role="group" aria-label="업체별 보기"></div>
+  </nav>
+
+  <main class="main">
+    <ul class="list" id="list" aria-live="polite"></ul>
+    <section class="todos" id="todoView" aria-live="polite" hidden></section>
+    <div class="empty" id="empty" hidden>
+      <p class="empty__mark" aria-hidden="true">🗒️</p>
+      <p class="empty__title" id="emptyTitle">아직 회의록이 없어요</p>
+      <p class="empty__sub" id="emptySub">회의가 끝나면 아래 <b>+ 새 회의록</b>으로 적어두세요. AI가 요약과 할 일을 뽑아 노션에 남깁니다.</p>
+    </div>
+  </main>
+
+  <footer class="foot">
+    <span>회의록 v1.0</span><span class="foot__dot">·</span><span>AES-256-GCM 종단간 암호화</span>
+  </footer>
+
+  <button type="button" class="fab" id="btnNew">
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+    새 회의록
+  </button>
+</div>
+
+<!-- 열쇠 없음 -->
+<section class="gate" id="gate" hidden aria-labelledby="gateTitle">
+  <div class="gate__box">
+    <p class="gate__mark" aria-hidden="true">🔑</p>
+    <h2 class="gate__title" id="gateTitle">열쇠(#k=)가 없어요</h2>
+    <p class="gate__lead">회의록은 이 기기와 링크에서만 풀 수 있게 암호화되어 있어요.<br>회의록 링크를 통째로 붙여넣으면 바로 이어서 쓸 수 있습니다.</p>
+    <input class="field__input" id="gateLink" type="text" placeholder="https://…/Meeting-notes/?sync=…#k=…" autocomplete="off">
+    <button type="button" class="btn btn--primary btn--wide" id="btnGateJoin">링크로 열기</button>
+    <p class="gate__err" id="gateErr" hidden>링크에 <b>#k=</b> 열쇠가 없어요. 열쇠가 들어 있는 링크를 붙여넣어 주세요.</p>
+    <div class="gate__or"><span>또는</span></div>
+    <button type="button" class="btn btn--ghost btn--wide" id="btnGateNew">이 기기에서 새 보관함 만들기</button>
+    <p class="gate__foot">새로 만들면 지금까지의 회의록과는 다른 보관함이 됩니다.</p>
+  </div>
+</section>
+
+<!-- 새 회의록 -->
+<dialog class="sheet sheet--full" id="composer" aria-labelledby="composerTitle">
+  <form class="sheet__inner" id="composerForm" autocomplete="off">
+    <div class="sheet__grip" aria-hidden="true"></div>
+    <header class="sheet__head">
+      <h2 class="sheet__title" id="composerTitle">새 회의록</h2>
+      <button type="button" class="iconbtn iconbtn--sm" id="btnComposerClose" aria-label="닫기">✕</button>
+    </header>
+    <p class="sheet__lead">회의 중에 편하게 적으세요. 저장하면 5분 안에 AI가 제목·요약·결정사항·할 일로 정리해 노션에 남깁니다.</p>
+
+    <div class="field">
+      <label class="field__label" for="fTitle">회의 제목 <span class="field__opt">비워도 돼요 — AI가 내용 보고 지어줍니다</span></label>
+      <input class="field__input field__input--lg" id="fTitle" type="text" maxlength="120" placeholder="예: KMDLCS 베트남 바이어 1차 미팅">
+    </div>
+
+    <div class="field-row">
+      <div class="field">
+        <label class="field__label" for="fDate">날짜</label>
+        <input class="field__input" id="fDate" type="date">
+      </div>
+      <div class="field">
+        <label class="field__label" for="fAttendees">참석자 <span class="field__opt">선택</span></label>
+        <input class="field__input" id="fAttendees" type="text" maxlength="200" placeholder="박진남 사장, 김대명 고문님">
+      </div>
+    </div>
+
+    <div class="field">
+      <span class="field__label" id="vendorLabel">업체 · 프로젝트</span>
+      <div class="chips chips--pick" id="fVendor" role="group" aria-labelledby="vendorLabel"></div>
+      <input class="field__input field__input--inline" id="fVendorCustom" type="text" maxlength="40"
+             placeholder="업체 이름 직접 입력 후 Enter" hidden>
+    </div>
+
+    <div class="field">
+      <label class="field__label" for="fBody">
+        회의 원문
+        <span class="field__opt" id="bodyCount">0자</span>
+      </label>
+      <div class="bodywrap">
+        <textarea class="field__area" id="fBody" rows="9" maxlength="20000"
+                  placeholder="말한 그대로 적어도 됩니다. 정리되지 않아도 괜찮아요 — AI가 읽고 정리합니다.&#10;&#10;예) 판매가 12,900원으로, 오프라인은 5,900원이랑 6,900원 사이에서 고민. 용기 컬러 바꿔서 디자인 요청하기로. 다음 주 수요일까지 시안."></textarea>
+        <button type="button" class="mic" id="btnMic" aria-label="말로 받아쓰기" aria-pressed="false" title="말로 받아쓰기" hidden>
+          <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v5a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.1A7 7 0 0 0 19 11h-2Z" fill="currentColor"/></svg>
+        </button>
+      </div>
+      <p class="field__hint" id="voiceHint">🎤 를 누르면 말로 받아쓰기 · Enter는 줄바꿈</p>
+    </div>
+
+    <div class="sheet__actions">
+      <button type="button" class="btn btn--ghost" id="btnComposerCancel">취소</button>
+      <button type="submit" class="btn btn--primary btn--grow" id="btnSave">저장</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 상세 보기 -->
+<dialog class="sheet sheet--full" id="detail" aria-labelledby="detailTitle">
+  <div class="sheet__inner" id="detailBody"></div>
+</dialog>
+
+<!-- 설정 -->
+<dialog class="sheet" id="settings">
+  <div class="sheet__inner">
+    <div class="sheet__grip" aria-hidden="true"></div>
+    <header class="sheet__head">
+      <h2 class="sheet__title">설정 · 동기화</h2>
+      <button type="button" class="iconbtn iconbtn--sm" id="btnCloseSettings" aria-label="닫기">✕</button>
+    </header>
+    <p class="sheet__lead" id="settingsStatus">—</p>
+
+    <div class="setting">
+      <div class="setting__head">이 기기의 회의록 링크</div>
+      <div class="setting__row">
+        <input class="field__input" id="myLink" type="text" readonly>
+        <button type="button" class="btn btn--primary btn--sm" id="btnCopyLink">복사</button>
+      </div>
+      <p class="setting__hint">이 링크의 <b>#k=</b> 열쇠를 아는 기기만 같은 회의록을 봅니다. 열쇠는 서버에 저장되지 않아요.</p>
+    </div>
+
+    <div class="setting">
+      <div class="setting__head">다른 기기 링크 붙여넣기</div>
+      <div class="setting__row">
+        <input class="field__input" id="joinLink" type="text" placeholder="https://…?sync=…#k=…" autocomplete="off">
+        <button type="button" class="btn btn--sm" id="btnJoin">연결</button>
+      </div>
+    </div>
+
+    <div class="setting setting--row">
+      <span>지금 동기화</span>
+      <button type="button" class="btn btn--sm" id="btnSyncNow">실행</button>
+    </div>
+    <div class="setting setting--row">
+      <span>보낼 회의록 <b id="queueN">0</b>건</span>
+      <button type="button" class="btn btn--sm" id="btnFlush">보내기</button>
+    </div>
+
+    <div class="setting setting--row">
+      <span>홈 화면에 추가</span>
+      <button type="button" class="btn btn--sm" id="btnInstall" hidden>설치</button>
+      <span class="setting__muted" id="installHint">아이폰 사파리 공유 → ‘홈 화면에 추가’</span>
+    </div>
+
+    <div class="setting">
+      <div class="setting__head">보관함 정보</div>
+      <p class="setting__hint" id="vaultInfo">—</p>
+    </div>
+
+    <button type="button" class="btn btn--primary btn--wide" id="btnSettingsDone">닫기</button>
+  </div>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script type="module" src="./js/app.js"></script>
+</body>
+</html>
