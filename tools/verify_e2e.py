@@ -79,6 +79,18 @@ def db_clear():
     http_json(f"{RTDB}/meetingnotes/{SYNC}.json", "DELETE")
 
 
+def unseal_box(box):
+    """서버에 남은 암호문을 열쇠로 직접 풀어본다(검증용)."""
+    import base64
+
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    def raw(s):
+        return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+    return json.loads(AESGCM(raw(KEY)).decrypt(raw(box["iv"]), raw(box["ct"]), None).decode())
+
+
 def wait_db(pred, timeout=15, label=""):
     end = time.time() + timeout
     last = None
@@ -104,6 +116,9 @@ def check(cond, msg):
 def attach(page, tag):
     def on_console(m):
         if m.type != "error":
+            return
+        if "net::ERR_INTERNET_DISCONNECTED" in m.text:
+            EXPECTED.append(f"[{tag} 오프라인 구간] {m.text}")
             return
         if OFFLINE["on"] and ("ERR_INTERNET_DISCONNECTED" in m.text or "ERR_NETWORK" in m.text):
             EXPECTED.append(f"[{tag} 오프라인 구간] {m.text}")
@@ -615,6 +630,41 @@ def run_live(browser):
     ctx.set_offline(False)
     db3 = wait_db(lambda d: isinstance(d, dict) and len(d) == before_n + 1, timeout=25, label="복귀 동기화")
     check(len(db3) == before_n + 1, "온라인 복귀 시 자동으로 올라간다")
+
+    # ── AI 가 먼저 정리한 회의록을 이 기기가 덮지 않는지 ──
+    print("\n=== 삭제와 AI 정리가 겹칠 때 (되돌림 방지) ===")
+    fill_and_save(page, "가드 테스트 회의 — 삭제와 정리가 겹치는 경우", vendor="내부")
+    page.wait_for_timeout(600)
+    gid = cards(page)[0]["id"]
+    wait_db(lambda d: d and gid in d, label="가드 항목 업로드")
+    check(True, "가드 테스트 회의록이 서버에 올라간다")
+
+    OFFLINE["on"] = True
+    ctx.set_offline(True)
+    page.wait_for_timeout(300)
+    page.click(f'.card[data-id="{gid}"]')
+    page.wait_for_selector("#detail[open]", timeout=5000)
+    page.click("#btnDelete")
+    page.wait_for_timeout(150)
+    page.click("#btnDelete")
+    page.wait_for_timeout(400)
+    disk = db_get()
+    check(gid in disk and not disk[gid].get("deleted"), "오프라인 삭제는 아직 서버에 닿지 않는다")
+
+    ack2 = cli("ack", gid, "--title", "가드 — AI가 먼저 정리한 회의",
+               "--summary", "AI가 먼저 정리한 요약입니다.", "--todos", '["확인용 할 일"]',
+               "--note", "가드 확인")
+    check(ack2.returncode == 0, "오프라인 사이에 AI(CLI)가 정리를 마친다")
+    check(db_get()[gid]["status"] == "acked", "그 사이 서버에는 정리 완료로 저장된다")
+
+    OFFLINE["on"] = False
+    ctx.set_offline(False)
+    merged = wait_db(lambda d: d and d.get(gid, {}).get("deleted") is True, timeout=25, label="삭제 반영")
+    check(merged[gid]["status"] == "acked", "삭제를 반영하면서도 AI 정리 상태(acked)를 잃지 않는다")
+    page.wait_for_timeout(800)
+    check(all(c["id"] != gid for c in cards(page)), "삭제한 회의록이 다시 살아나지 않는다")
+    body3 = unseal_box(db_get()[gid])
+    check("AI가 먼저 정리한 요약" in body3["aiSummary"], "AI가 쓴 요약도 암호문 안에 남아 있다")
 
     # ── 삭제(툼스톤) ──
     print("\n=== 삭제 ===")

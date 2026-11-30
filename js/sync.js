@@ -91,6 +91,22 @@ export async function fetchItems(cfg) {
   return out;
 }
 
+/** 한 건만 복호화해 돌려준다 (다른 기기·AI 가 먼저 고쳤는지 볼 때) */
+export async function fetchItem(cfg, id) {
+  const box = await req(`${base(cfg.syncId)}/items/${encodeURIComponent(id)}.json`);
+  if (!box || typeof box !== 'object') return null;
+  const body = await unseal(cfg.key, box);
+  if (!body) return null;
+  return {
+    id,
+    ...body,
+    status: ['pending', 'acked', 'done'].includes(box.status) ? box.status : 'pending',
+    createdAt: Number(box.createdAt) || 0,
+    updatedAt: Number(box.updatedAt) || Number(box.createdAt) || 0,
+    deleted: !!box.deleted,
+  };
+}
+
 /** 한 건만 봉인해 items/<id> 에 올린다 — 다른 항목은 건드리지 않는다 */
 export async function pushItem(cfg, item) {
   const box = await seal(cfg.key, bodyOf(item));

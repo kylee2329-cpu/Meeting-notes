@@ -379,9 +379,8 @@ async function pushNow() {
   let failed = false;
   try {
     for (const it of batch) {
-      const stamp = it.updatedAt;
       try {
-        await sync.pushItem(S.cfg, it);
+        const stamp = await pushOne(it);
         const cur = S.items.find((x) => x.id === it.id);
         if (cur && cur.updatedAt === stamp) cur.queued = false;
         sent += 1;
@@ -411,6 +410,38 @@ function updateQueueHint() {
   if (n) setSync('wait', `보낼 회의록 ${n}건 · 연결되면 올려둘게요`);
 }
 
+/**
+ * 다른 기기나 AI(CLI ack)가 먼저 고쳤으면 그 본문을 기준으로 삼고
+ * 이 기기에서 바꾼 것(할 일 체크·삭제)만 얼혀 넣는다.
+ * 그대로 올리면 방금 도착한 AI 정리본을 덮어버리거나, 같은 회의록을
+ * 다시 '정리 대기'로 되돌려 노션 페이지가 두 번 만들어질 수 있다.
+ */
+function mergeRemoteInto(local, remote) {
+  const base = store.normalizeItem({ ...remote, queued: true });
+  if (local.todos.length && base.todos.length === local.todos.length) {
+    base.todos = base.todos.map((t, idx) => (
+      local.todos[idx].text === t.text ? { ...t, done: local.todos[idx].done } : t
+    ));
+  }
+  if (local.deleted) base.deleted = true;
+  base.queued = true;
+  base.updatedAt = Math.max(Date.now(), (remote.updatedAt || 0) + 1);
+  Object.assign(local, base);
+  persist();
+}
+
+/** 한 건 올리기 — 올리기 직전에 서버 상태를 확인한다 */
+async function pushOne(it) {
+  let stamp = it.updatedAt;
+  try {
+    const remote = await sync.fetchItem(S.cfg, it.id);
+    if (remote && (remote.updatedAt || 0) > (it.updatedAt || 0)) mergeRemoteInto(it, remote);
+    stamp = it.updatedAt;
+  } catch { /* 확인만 실패하면 그대로 올린다 */ }
+  await sync.pushItem(S.cfg, it);
+  return stamp;
+}
+
 function mergeRemote(remote) {
   const local = new Map(S.items.map((i) => [i.id, i]));
   const remoteIds = new Set();
@@ -422,7 +453,13 @@ function mergeRemote(remote) {
     if (!l) {
       local.set(r.id, store.normalizeItem({ ...r, queued: false }));
     } else if ((r.updatedAt || 0) > (l.updatedAt || 0)) {
-      local.set(r.id, store.normalizeItem({ ...r, queued: false }));
+      if (l.queued) {
+        // 아직 못 올린 이 기기 변경이 있다 — 원격 본문 + 이 기기 변경으로 합친 뒤 올린다
+        mergeRemoteInto(l, r);
+        pushNeeded = true;
+      } else {
+        local.set(r.id, store.normalizeItem({ ...r, queued: false }));
+      }
     } else if ((l.updatedAt || 0) > (r.updatedAt || 0)) {
       pushNeeded = true;
     }
@@ -441,6 +478,8 @@ async function pullNow({ announce = false } = {}) {
   if (!S.cfg || S.demo || S.syncing) return;
   S.syncing = true;
   setSync('wait', '불러오는 중…');
+  const openId = el.detail.open ? el.detail.dataset.id : null;
+  const beforeStamp = openId ? (S.items.find((i) => i.id === openId) || {}).updatedAt || 0 : 0;
   try {
     const remote = await sync.fetchItems(S.cfg);
     S.keyError = false;
@@ -450,6 +489,12 @@ async function pullNow({ announce = false } = {}) {
     render();
     setSync('ok', remote.length ? `불러옴 · 회의록 ${S.items.filter((i) => !i.deleted).length}건` : '연결됨 · 아직 서버에 회의록이 없어요');
     if (pushNeeded || S.items.some((i) => i.queued)) schedulePush(150);
+    // 보고 있던 상세가 다른 기기/AI 로 바뀌었으면 그 자리에서 새로 그린다
+    if (openId) {
+      const now = S.items.find((i) => i.id === openId);
+      if (!now || now.deleted) closeDetail();
+      else if (now.updatedAt !== beforeStamp) openDetail(openId);
+    }
   } catch (e) {
     if (e.code === 'key') {
       S.keyError = true;
@@ -1033,7 +1078,7 @@ async function boot() {
 
   S.pollTimer = setInterval(() => {
     if (document.visibilityState === 'visible' && S.cfg && !S.demo && !S.syncing
-      && !S.items.some((i) => i.queued) && !el.composer.open && !el.detail.open) {
+      && !S.items.some((i) => i.queued)) {
       pullNow();
     }
   }, 25000);
