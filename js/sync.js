@@ -60,6 +60,7 @@ export function bodyOf(it) {
     aiSummary: it.aiSummary || '',
     decisions: Array.isArray(it.decisions) ? it.decisions : [],
     todos: Array.isArray(it.todos) ? it.todos : [],
+    photos: Array.isArray(it.photos) ? it.photos : [],
     notionUrl: it.notionUrl || '',
     reikaNote: it.reikaNote || '',
   };

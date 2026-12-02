@@ -772,6 +772,8 @@ html[data-theme="dark"] .field__input[type="date"]::-webkit-calendar-picker-indi
   transition: all .16s;
 }
 .mic:hover { color: var(--text); }
+.mic--cam { right: 58px; }
+.mic--cam.is-on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: var(--accent-soft); }
 .mic[aria-pressed="true"] {
   color: #fff;
   background: #d3543f;
@@ -1012,6 +1014,136 @@ html[data-theme="dark"] .field__input[type="date"]::-webkit-calendar-picker-indi
   text-align: center;
 }
 .toast.is-on { opacity: 1; transform: translate(-50%, 0); }
+
+/* ── 사진 ── */
+.tchip.is-photo { color: var(--text-2); background: var(--surface-2); }
+
+.photoadd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 46px;
+  border-radius: var(--r-md);
+  border: 1.5px dashed var(--line-2);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font-size: 13.5px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  transition: border-color .16s, color .16s, background .16s;
+}
+.photoadd:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.photoadd:disabled { opacity: .6; }
+
+.photos { display: grid; gap: 8px; margin-bottom: 8px; }
+.photos--strip { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); }
+.photos--grid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
+
+.photo {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+.photo__open { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: none; }
+.photo__img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.photo__open .photo__img { transition: transform .16s; }
+.photo__open:hover .photo__img { transform: scale(1.03); }
+.photo--off { display: grid; place-items: center; background: var(--surface-2); }
+.photo__wait { font-size: 10.5px; line-height: 1.45; color: var(--text-3); text-align: center; }
+.photo__x {
+  position: absolute;
+  top: 5px; right: 5px;
+  min-width: 24px; height: 24px;
+  padding: 0 6px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(10, 12, 17, 0.66);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  backdrop-filter: blur(2px);
+}
+.photo__x.is-arm { background: #bf4236; }
+.photo__size {
+  position: absolute;
+  left: 6px; bottom: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(10, 12, 17, 0.6);
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.block__head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 9px; }
+.block__head .block__title { margin: 0; }
+.block__empty { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--text-3); }
+.block--photos .btn--sm { height: 30px; padding: 0 10px; font-size: 11.5px; }
+
+/* ── 사진 크게 보기 ── */
+.lightbox {
+  width: 100vw;
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: #06080c;
+  color: #fff;
+  overflow: hidden;
+}
+.lightbox[open] { display: grid; place-items: center; }
+.lightbox::backdrop { background: rgba(0, 0, 0, 0.6); }
+.lightbox__img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+.lightbox__close {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  right: 12px;
+  width: 40px; height: 40px;
+  display: grid; place-items: center;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 15px;
+  z-index: 3;
+}
+.lightbox__nav {
+  position: fixed;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px; height: 44px;
+  display: grid; place-items: center;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 24px;
+  line-height: 1;
+  z-index: 3;
+}
+.lightbox__nav--prev { left: 10px; }
+.lightbox__nav--next { right: 10px; }
+.lightbox__count {
+  position: fixed;
+  left: 0; right: 0;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  margin: 0;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 650;
+  color: rgba(255, 255, 255, 0.85);
+  font-variant-numeric: tabular-nums;
+}
 
 /* ── 화면 크기 ── */
 @media (max-width: 420px) {

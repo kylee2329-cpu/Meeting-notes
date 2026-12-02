@@ -4,7 +4,7 @@
    · 오프라인에서도 어제 회의록 화면이 그대로 열린다
    =========================================================== */
 
-const VERSION = 'v1.0.0';
+const VERSION = 'v1.1.0';
 const SHELL_CACHE = `mn-shell-${VERSION}`;
 
 const SHELL = [

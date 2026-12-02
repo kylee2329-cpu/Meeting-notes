@@ -61,6 +61,45 @@ export function normalizeTodo(t) {
   };
 }
 
+/* ── 사진 ──
+   { id, type, w, h, size, name, data(base64), deleted }
+   · data 는 data: 접두어 없는 base64 — 화면에서 `data:<type>;base64,<data>` 로 쓴다
+   · 지운 사진은 deleted:true 로 남기고 data 를 비운다(다른 기기와 합칠 때 지움을 알린다)
+   · 사진이 없던 예전 회의록은 photos 가 [] 로 채워진다(하위 호환)
+*/
+export const PHOTO_MAX = 6;
+export const PHOTO_DATA_CAP = 400000; // base64 약 300KB 까지만 담는다
+
+export function normalizePhoto(p, newIdFn) {
+  const deleted = !!p?.deleted;
+  let data = typeof p?.data === 'string' ? p.data : '';
+  if (data.startsWith('data:')) data = data.slice(data.indexOf(',') + 1);
+  data = data.replace(/[^A-Za-z0-9+/=]/g, '').slice(0, PHOTO_DATA_CAP);
+  return {
+    id: String(p?.id || (newIdFn ? newIdFn() : `p_${Math.random().toString(36).slice(2, 9)}`)),
+    type: p?.type === 'image/jpeg' ? 'image/jpeg' : 'image/webp',
+    w: Math.max(0, Math.min(8000, Math.round(Number(p?.w) || 0))),
+    h: Math.max(0, Math.min(8000, Math.round(Number(p?.h) || 0))),
+    size: Math.max(0, Math.round(Number(p?.size) || Math.round(data.length * 0.75))),
+    name: clip(p?.name, 80),
+    data: deleted ? '' : data,
+    deleted,
+  };
+}
+
+export function normalizePhotos(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const raw of list.slice(0, 40)) {
+    const p = normalizePhoto(raw);
+    if (seen.has(p.id)) continue;
+    seen.add(p.id);
+    out.push(p);
+  }
+  return out;
+}
+
 export function normalizeItem(t) {
   const now = Date.now();
   const decisions = Array.isArray(t?.decisions)
@@ -80,6 +119,8 @@ export function normalizeItem(t) {
     aiSummary: clip(t?.aiSummary, 3000).trim(),
     decisions,
     todos,
+    photos: normalizePhotos(t?.photos),
+    photosOffline: !!t?.photosOffline,
     notionUrl: /^https?:\/\//.test(String(t?.notionUrl || '')) ? clip(t.notionUrl, 600) : '',
     reikaNote: clip(t?.reikaNote, 500).trim(),
     status: ['pending', 'acked', 'done'].includes(t?.status) ? t.status : 'pending',

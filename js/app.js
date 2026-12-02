@@ -88,6 +88,7 @@ const S = {
   pollTimer: null,
   composerVendor: '기타',
   composerCustom: false,
+  composerPhotos: [],
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -99,6 +100,8 @@ const el = {};
   'gate', 'gateLink', 'gateErr', 'btnGateJoin', 'btnGateNew',
   'composer', 'composerForm', 'fTitle', 'fDate', 'fAttendees', 'fVendor', 'fVendorCustom',
   'fBody', 'bodyCount', 'btnMic', 'voiceHint', 'btnComposerCancel', 'btnComposerClose', 'btnSave',
+  'fPhotos', 'fPhotoInput', 'btnPhotoAdd', 'photoHint', 'photoAddLabel', 'btnPhotoCam',
+  'lightbox', 'lightImg', 'lightClose', 'lightPrev', 'lightNext', 'lightCount',
   'detail', 'detailBody', 'settings', 'settingsStatus', 'myLink', 'joinLink', 'btnCopyLink',
   'btnJoin', 'btnSyncNow', 'btnFlush', 'queueN', 'vaultInfo', 'btnInstall', 'installHint',
   'btnCloseSettings', 'btnSettingsDone', 'toast',
@@ -159,6 +162,221 @@ function setSync(state, text) {
   if (el.settingsStatus) el.settingsStatus.textContent = text;
 }
 
+/* ===========================================================
+   사진 — 고르면 브라우저에서 바로 줄여서(긴 변 최대 1280px, WebP/JPEG)
+   암호문 안에 함께 담는다. 원본은 어디에도 올라가지 않는다.
+   =========================================================== */
+const PHOTO = {
+  max: 6,
+  side: 1280,        // 긴 변 최대
+  targetBytes: 165000, // 한 장 목표 크기(약 160KB) — 넘으면 한 단계씩 더 줄인다
+  dims: [1, 0.84, 0.7, 0.58],
+  qualities: [0.72, 0.62, 0.52],
+};
+
+/** 화면에 보이는 사진만 (지운 사진 tombstone 제외) */
+const livePhotos = (it) => (it && Array.isArray(it.photos) ? it.photos : [])
+  .filter((p) => p && !p.deleted && p.data);
+
+/** 장수 — 원본을 이 기기에서 비워 둔 사진도 센다 */
+const photoCount = (it) => (it && Array.isArray(it.photos) ? it.photos : [])
+  .filter((p) => p && !p.deleted).length;
+
+/** 이 기기에 원본이 없어 서버에서 다시 받아야 하는 사진이 있는지 */
+const hasOfflinePhotos = (it) => (it && Array.isArray(it.photos) ? it.photos : [])
+  .some((p) => p && !p.deleted && !p.data);
+
+const photoSrc = (p) => `data:${p.type === 'image/jpeg' ? 'image/jpeg' : 'image/webp'};base64,${p.data}`;
+const kbLabel = (n) => `${Math.max(1, Math.round((Number(n) || 0) / 1024))}KB`;
+
+let webpOk = null;
+function canEncodeWebp() {
+  if (webpOk !== null) return webpOk;
+  try {
+    const c = document.createElement('canvas');
+    c.width = 1; c.height = 1;
+    webpOk = c.toDataURL('image/webp').startsWith('data:image/webp');
+  } catch { webpOk = false; }
+  return webpOk;
+}
+
+async function decodeImage(file) {
+  if (window.createImageBitmap) {
+    try { return await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { /* 아래로 */ }
+  }
+  const url = URL.createObjectURL(file);
+  const img = await new Promise((resolve, reject) => {
+    const node = new Image();
+    node.onload = () => resolve(node);
+    node.onerror = () => reject(new Error('사진을 읽지 못했어요'));
+    node.src = url;
+  });
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  return img;
+}
+
+function drawScaled(src, w, h) {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, w, h); // 투명한 PNG도 JPEG 로 가도 배경이 검게 나오지 않게
+  ctx.drawImage(src, 0, 0, w, h);
+  return canvas;
+}
+
+const canvasBlob = (canvas, type, q) => new Promise((resolve) => canvas.toBlob((b) => resolve(b), type, q));
+
+function bytesToB64(bytes) {
+  let s = '';
+  const CH = 0x8000;
+  for (let i = 0; i < bytes.length; i += CH) {
+    s += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+  }
+  return btoa(s);
+}
+
+async function photoFromBlob(cand, file) {
+  const buf = new Uint8Array(await cand.blob.arrayBuffer());
+  return {
+    id: `p_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`,
+    type: cand.type,
+    w: cand.w,
+    h: cand.h,
+    size: buf.length,
+    name: String(file.name || '사진').slice(0, 80),
+    data: bytesToB64(buf),
+    deleted: false,
+  };
+}
+
+/** 사진 한 장 → 긴 변 1280px 이하 · 목표 크기 이하 사진 객체 */
+async function compressPhoto(file) {
+  if (!/^image\//.test(file.type || '')) throw new Error('사진 파일이 아니에요');
+  const src = await decodeImage(file);
+  const sw = src.width || src.naturalWidth || 0;
+  const sh = src.height || src.naturalHeight || 0;
+  if (!sw || !sh) throw new Error('사진을 읽지 못했어요');
+  const type = canEncodeWebp() ? 'image/webp' : 'image/jpeg';
+  const base = Math.min(1, PHOTO.side / Math.max(sw, sh));
+  let best = null;
+  for (const factor of PHOTO.dims) {
+    const w = Math.max(1, Math.round(sw * base * factor));
+    const h = Math.max(1, Math.round(sh * base * factor));
+    const canvas = drawScaled(src, w, h);
+    for (const q of PHOTO.qualities) {
+      const blob = await canvasBlob(canvas, type, q);
+      if (!blob) continue;
+      const got = blob.type === 'image/webp' ? 'image/webp' : 'image/jpeg';
+      const cand = { blob, w, h, type: got };
+      if (!best || blob.size < best.blob.size) best = cand;
+      if (blob.size <= PHOTO.targetBytes) return photoFromBlob(cand, file);
+    }
+  }
+  if (!best) throw new Error('사진을 변환하지 못했어요');
+  return photoFromBlob(best, file);
+}
+
+/** 고른 사진들을 list 에 넣는다 · after(addedPhoto) 로 화면을 다시 그린다 */
+async function addPhotoFiles(fileList, list, after) {
+  const files = Array.from(fileList || []).filter((f) => /^image\//.test(f.type || ''));
+  if (!files.length) { toast('사진 파일을 골라주세요'); return 0; }
+  const room = PHOTO.max - photoCount({ photos: list });
+  if (room <= 0) { toast(`사진은 ${PHOTO.max}장까지 넣을 수 있어요`); return 0; }
+  const picked = files.slice(0, room);
+  if (files.length > room) toast(`사진은 ${PHOTO.max}장까지라 ${room}장만 넣었어요`);
+  let added = 0;
+  for (const f of picked) {
+    try {
+      const p = await compressPhoto(f);
+      list.push(p);
+      added += 1;
+      if (after) after(p);
+    } catch (e) {
+      toast(e.message || '사진을 넣지 못했어요');
+    }
+  }
+  return added;
+}
+
+/* 작성 시트의 사진 줄 */
+function renderComposerPhotos() {
+  const list = S.composerPhotos || [];
+  el.fPhotos.hidden = list.length === 0;
+  el.fPhotos.innerHTML = list.map((p, i) => `
+    <div class="photo">
+      <img class="photo__img" src="${photoSrc(p)}" alt="첨부 사진 ${i + 1}" loading="lazy">
+      <button type="button" class="photo__x" data-rm-photo="${esc(p.id)}" aria-label="사진 ${i + 1} 빼기">✕</button>
+      <span class="photo__size">${kbLabel(p.size)}</span>
+    </div>`).join('');
+  el.photoHint.textContent = list.length ? `${list.length}/${PHOTO.max}장` : `선택 · 최대 ${PHOTO.max}장`;
+  el.btnPhotoAdd.hidden = list.length >= PHOTO.max;
+  if (el.btnPhotoCam) el.btnPhotoCam.classList.toggle('is-on', list.length > 0);
+}
+
+/* ── 사진 크게 보기 ── */
+const L = { items: [], idx: 0 };
+
+function paintLightbox() {
+  const p = L.items[L.idx];
+  if (!p) return;
+  el.lightImg.src = photoSrc(p);
+  el.lightImg.alt = `사진 ${L.idx + 1}`;
+  el.lightCount.textContent = L.items.length > 1 ? `${L.idx + 1} / ${L.items.length}` : '';
+  el.lightPrev.hidden = L.items.length < 2;
+  el.lightNext.hidden = L.items.length < 2;
+}
+
+function openLightbox(meetingId, photoId) {
+  const it = S.items.find((x) => x.id === meetingId);
+  if (!it) return;
+  L.items = livePhotos(it);
+  const i = L.items.findIndex((p) => p.id === photoId);
+  if (!L.items.length) return;
+  L.idx = i < 0 ? 0 : i;
+  paintLightbox();
+  if (typeof el.lightbox.showModal === 'function') {
+    if (!el.lightbox.open) el.lightbox.showModal();
+  } else el.lightbox.setAttribute('open', '');
+}
+
+function closeLightbox() {
+  if (el.lightbox.open) el.lightbox.close();
+  else el.lightbox.removeAttribute('open');
+}
+
+function stepLightbox(d) {
+  if (L.items.length < 2) return;
+  L.idx = (L.idx + d + L.items.length) % L.items.length;
+  paintLightbox();
+}
+
+/* 두 기기가 동시에 사진을 넣었을 때 — 아이디로 합치고, 지움은 되돌리지 않는다 */
+function mergePhotos(localList, remoteList) {
+  const local = Array.isArray(localList) ? localList : [];
+  const remote = Array.isArray(remoteList) ? remoteList : [];
+  if (!local.length) return store.normalizePhotos(remote);
+  if (!remote.length) return store.normalizePhotos(local);
+  const byId = new Map();
+  for (const p of remote) byId.set(p.id, p);
+  for (const p of local) {
+    const r = byId.get(p.id);
+    if (!r) { byId.set(p.id, p); continue; }
+    byId.set(p.id, {
+      ...r,
+      deleted: !!r.deleted || !!p.deleted,
+      data: r.data || p.data,
+      w: r.w || p.w,
+      h: r.h || p.h,
+      size: r.size || p.size,
+      name: r.name || p.name,
+    });
+  }
+  return store.normalizePhotos(Array.from(byId.values()));
+}
+
 /* ── 링크/보관함 ── */
 function credsFromUrl() {
   const p = new URLSearchParams(location.search);
@@ -189,7 +407,29 @@ function newSyncId() {
 const appUrl = () => location.href.split('#')[0].split('?')[0];
 
 /* ── 저장/정리 ── */
-const persist = () => store.saveItems(S.items);
+const persist = () => {
+  if (store.saveItems(S.items)) return true;
+  // 공간이 모자라면 — 이미 서버에 올라간 오래된 회의록의 사진 원본부터 이 기기에서 비운다.
+  // 서버(암호문)에 그대로 있으므로 다시 열 때 내려받는다. 올릴 때 덮어쓰지 않는다(pushOne).
+  const candidates = S.items
+    .filter((i) => !i.queued && !i.photosOffline && livePhotos(i).length)
+    .sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0));
+  for (const it of candidates) {
+    it.photos = it.photos.map((p) => (p.deleted ? p : { ...p, data: '' }));
+    it.photosOffline = true;
+    if (store.saveItems(S.items)) {
+      S.storageNote = '이 기기 저장 공간을 비웠어요 · 오래된 사진은 서버에서 다시 불러와요';
+      toast(S.storageNote);
+      return true;
+    }
+  }
+  if (!S.quotaWarned) {
+    S.quotaWarned = true;
+    S.storageNote = '이 기기 저장 공간이 부족해요 · 사진을 줄이거나 오래된 회의록을 지워주세요';
+    toast(S.storageNote);
+  }
+  return false;
+};
 
 const undoneTodos = (it) => (it.todos || []).filter((t) => !t.done).length;
 
@@ -223,6 +463,7 @@ function cardHtml(it) {
   const left = undoneTodos(it);
   const total = (it.todos || []).length;
   const ai = !it.title && it.aiTitle;
+  const photos = photoCount(it);
   const preview = it.aiSummary || it.body.replace(/\n+/g, ' ').trim();
   return `
     <li class="card" data-id="${esc(it.id)}" data-h="${hueOf(it.vendor)}" style="${vendorVars(it.vendor)}"
@@ -238,6 +479,7 @@ function cardHtml(it) {
         ${total
           ? `<span class="tchip ${left ? 'is-left' : 'is-all-done'}">${left ? `☐ 할 일 ${left}` : '✓ 할 일 완료'}</span>`
           : (it.status === 'pending' ? '<span class="tchip">AI 정리 대기</span>' : '')}
+        ${photos ? `<span class="tchip is-photo">📷 ${photos}</span>` : ''}
         ${it.queued ? '<span class="tchip is-queued">전송 대기</span>' : ''}
         <span class="card__spacer"></span>
         ${it.notionUrl ? `<a class="notionlink" href="${esc(it.notionUrl)}" target="_blank" rel="noopener">노션 ↗</a>` : ''}
@@ -418,6 +660,7 @@ function updateQueueHint() {
  */
 function mergeRemoteInto(local, remote) {
   const base = store.normalizeItem({ ...remote, queued: true });
+  base.photos = mergePhotos(local.photos, base.photos);
   if (local.todos.length && base.todos.length === local.todos.length) {
     base.todos = base.todos.map((t, idx) => (
       local.todos[idx].text === t.text ? { ...t, done: local.todos[idx].done } : t
@@ -435,7 +678,13 @@ async function pushOne(it) {
   let stamp = it.updatedAt;
   try {
     const remote = await sync.fetchItem(S.cfg, it.id);
-    if (remote && (remote.updatedAt || 0) > (it.updatedAt || 0)) mergeRemoteInto(it, remote);
+    if (remote && (remote.updatedAt || 0) > (it.updatedAt || 0)) {
+      mergeRemoteInto(it, remote);
+    } else if (remote && it.photosOffline) {
+      // 이 기기에서 비워 둔 사진 원본을 서버 것으로 다시 싣는다(지우지 않는다)
+      it.photos = mergePhotos(it.photos, remote.photos);
+      it.photosOffline = false;
+    }
     stamp = it.updatedAt;
   } catch { /* 확인만 실패하면 그대로 올린다 */ }
   await sync.pushItem(S.cfg, it);
@@ -463,6 +712,11 @@ function mergeRemote(remote) {
     } else if ((l.updatedAt || 0) > (r.updatedAt || 0)) {
       pushNeeded = true;
     }
+    // 이 기기에서 비워 둔 사진 원본은 서버 사본에서 조용히 되채운다
+    if (l && l.photosOffline) {
+      l.photos = mergePhotos(l.photos, r.photos || []);
+      l.photosOffline = false;
+    }
   }
   for (const l of S.items) {
     if (remoteIds.has(l.id)) continue;
@@ -479,7 +733,10 @@ async function pullNow({ announce = false } = {}) {
   S.syncing = true;
   setSync('wait', '불러오는 중…');
   const openId = el.detail.open ? el.detail.dataset.id : null;
-  const beforeStamp = openId ? (S.items.find((i) => i.id === openId) || {}).updatedAt || 0 : 0;
+  const openBefore = openId ? S.items.find((i) => i.id === openId) : null;
+  const beforeStamp = openBefore ? (openBefore.updatedAt || 0) : 0;
+  const beforePhotos = openBefore ? photoCount(openBefore) : 0;
+  const beforeMissing = openBefore ? hasOfflinePhotos(openBefore) : false;
   try {
     const remote = await sync.fetchItems(S.cfg);
     S.keyError = false;
@@ -493,7 +750,9 @@ async function pullNow({ announce = false } = {}) {
     if (openId) {
       const now = S.items.find((i) => i.id === openId);
       if (!now || now.deleted) closeDetail();
-      else if (now.updatedAt !== beforeStamp) openDetail(openId);
+      else if (now.updatedAt !== beforeStamp
+        || (beforeMissing && !hasOfflinePhotos(now))
+        || photoCount(now) !== beforePhotos) openDetail(openId);
     }
   } catch (e) {
     if (e.code === 'key') {
@@ -518,6 +777,7 @@ function saveMeeting(data) {
     vendor: data.vendor || '기타',
     attendees: data.attendees,
     body: data.body,
+    photos: data.photos || [],
     status: 'pending',
     createdAt: now,
     updatedAt: now,
@@ -598,6 +858,10 @@ function openComposer() {
   el.fBody.value = '';
   el.fDate.value = store.todayStr();
   el.bodyCount.textContent = '0자';
+  S.composerPhotos = [];
+  renderComposerPhotos();
+  el.photoAddLabel.textContent = '사진 첨부';
+  el.btnPhotoAdd.disabled = false;
   if (!S.composerVendor) S.composerVendor = '기타';
   S.composerCustom = !DEFAULT_VENDORS.includes(S.composerVendor);
   renderVendorPick();
@@ -628,12 +892,38 @@ function submitComposer(e) {
     vendor,
     attendees: el.fAttendees.value.trim(),
     body,
+    photos: S.composerPhotos.filter((p) => p && !p.deleted && p.data),
   });
+  const nPhotos = S.composerPhotos.length;
+  const storageNote = S.storageNote;
+  S.storageNote = '';
   closeComposer();
-  toast(S.cfg && !S.demo ? '저장했어요 · 5분 안에 AI가 정리할게요' : '저장했어요 · 이 기기에 보관');
+  toast(storageNote || (S.cfg && !S.demo
+    ? (nPhotos ? `사진 ${nPhotos}장과 함께 저장했어요 · 5분 안에 AI가 정리할게요` : '저장했어요 · 5분 안에 AI가 정리할게요')
+    : '저장했어요 · 이 기기에 보관'));
 }
 
 /* ── 상세 시트 ── */
+function photosBlockHtml(it) {
+  const all = (it.photos || []).filter((p) => p && !p.deleted);
+  const ph = all.length;
+  return `<section class="block block--photos">
+      <div class="block__head">
+        <h3 class="block__title">사진 <span>${ph ? `${ph}장` : '없음'}</span></h3>
+        ${ph < PHOTO.max ? '<button type="button" class="btn btn--sm" id="btnDetailPhotoAdd">＋ 사진</button>' : ''}
+      </div>
+      ${ph ? `<div class="photos photos--grid">
+        ${all.map((p, i) => `<div class="photo${p.data ? '' : ' photo--off'}">
+          ${p.data ? `<button type="button" class="photo__open" data-photo-open="${esc(p.id)}" aria-label="사진 ${i + 1} 크게 보기">
+            <img class="photo__img" src="${photoSrc(p)}" alt="${esc(displayTitle(it))} 사진 ${i + 1}" loading="lazy">
+          </button>` : '<span class="photo__wait">📷<br>불러오는 중</span>'}
+          <button type="button" class="photo__x" data-photo-del="${esc(p.id)}" aria-label="사진 ${i + 1} 지우기">✕</button>
+        </div>`).join('')}
+      </div>` : '<p class="block__empty">회의 자료·화이트보드·시안 사진을 붙여두세요.</p>'}
+      <input type="file" id="dPhotoInput" accept="image/*" multiple hidden>
+    </section>`;
+}
+
 function openDetail(id) {
   const it = S.items.find((x) => x.id === id);
   if (!it || it.deleted) return;
@@ -664,6 +954,8 @@ function openDetail(id) {
       <h3 class="block__title">AI 핵심 요약</h3>
       <p class="block__p">${esc(it.aiSummary)}</p>
     </section>` : ''}
+
+    ${photosBlockHtml(it)}
 
     ${(it.decisions || []).length ? `<section class="block">
       <h3 class="block__title">주요 논의 · 결정사항 <span>${it.decisions.length}</span></h3>
@@ -700,6 +992,12 @@ function openDetail(id) {
   if (typeof el.detail.showModal === 'function') {
     if (!el.detail.open) el.detail.showModal();
   } else el.detail.setAttribute('open', '');
+
+  // 이 기기 저장 공간 때문에 사진 원본을 비워 뒀으면 서버에서 다시 받아 온다
+  if (hasOfflinePhotos(it) && S.cfg && !S.demo && !it._photoPull) {
+    it._photoPull = true;
+    pullNow();
+  }
 }
 
 function closeDetail() {
@@ -844,6 +1142,47 @@ function wire() {
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); submitComposer(); }
   });
 
+  /* 사진 — 작성 */
+  el.btnPhotoAdd.addEventListener('click', () => el.fPhotoInput.click());
+  el.btnPhotoCam.addEventListener('click', () => {
+    if (S.composerPhotos.length >= PHOTO.max) { toast(`사진은 ${PHOTO.max}장까지 넣을 수 있어요`); return; }
+    el.fPhotoInput.click();
+  });
+  el.fPhotoInput.addEventListener('change', async () => {
+    const files = Array.from(el.fPhotoInput.files || []);
+    el.fPhotoInput.value = '';
+    if (!files.length) return;
+    el.btnPhotoAdd.disabled = true;
+    el.photoAddLabel.textContent = '넣는 중…';
+    try {
+      const added = await addPhotoFiles(files, S.composerPhotos, renderComposerPhotos);
+      if (added) setTimeout(() => el.fPhotos.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 60);
+    } finally {
+      el.btnPhotoAdd.disabled = false;
+      el.photoAddLabel.textContent = '사진 첨부';
+      renderComposerPhotos();
+    }
+  });
+  el.fPhotos.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-rm-photo]');
+    if (!b) return;
+    S.composerPhotos = S.composerPhotos.filter((p) => p.id !== b.dataset.rmPhoto);
+    renderComposerPhotos();
+  });
+
+  /* 사진 — 크게 보기 */
+  el.lightClose.addEventListener('click', closeLightbox);
+  el.lightPrev.addEventListener('click', () => stepLightbox(-1));
+  el.lightNext.addEventListener('click', () => stepLightbox(1));
+  el.lightbox.addEventListener('click', (e) => {
+    if (e.target === el.lightbox || e.target.classList.contains('lightbox__img')) closeLightbox();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (!el.lightbox.open) return;
+    if (e.key === 'ArrowLeft') { e.preventDefault(); stepLightbox(-1); }
+    if (e.key === 'ArrowRight') { e.preventDefault(); stepLightbox(1); }
+  });
+
   el.fVendor.addEventListener('click', (e) => {
     const b = e.target.closest('.chip');
     if (!b) return;
@@ -933,6 +1272,45 @@ function wire() {
     if (e.target.closest('#btnDetailClose') || e.target.closest('#btnDetailClose2')) { closeDetail(); return; }
     const box = e.target.closest('input[type="checkbox"]');
     if (box) { toggleTodo(box.dataset.todoId, Number(box.dataset.todoIdx), box.checked); return; }
+
+    const photoOpen = e.target.closest('[data-photo-open]');
+    if (photoOpen) { openLightbox(el.detail.dataset.id, photoOpen.dataset.photoOpen); return; }
+
+    const photoDel = e.target.closest('[data-photo-del]');
+    if (photoDel) {
+      const cur = S.items.find((x) => x.id === el.detail.dataset.id);
+      if (!cur) return;
+      if (photoDel.dataset.arm === '1') {
+        const p = (cur.photos || []).find((x) => x.id === photoDel.dataset.photoDel);
+        if (p) {
+          p.deleted = true;
+          p.data = '';
+          touch(cur);
+        }
+        openDetail(cur.id);
+        toast('사진을 지웠어요');
+      } else {
+        photoDel.dataset.arm = '1';
+        photoDel.classList.add('is-arm');
+        photoDel.textContent = '지움?';
+        setTimeout(() => {
+          if (photoDel.isConnected) {
+            photoDel.dataset.arm = '0';
+            photoDel.classList.remove('is-arm');
+            photoDel.textContent = '✕';
+          }
+        }, 3000);
+      }
+      return;
+    }
+
+    const photoAdd = e.target.closest('#btnDetailPhotoAdd');
+    if (photoAdd) {
+      const input = document.getElementById('dPhotoInput');
+      if (input) input.click();
+      return;
+    }
+
     const del = e.target.closest('#btnDelete');
     if (del) {
       if (del.dataset.arm === '1') {
@@ -946,6 +1324,26 @@ function wire() {
           if (del.isConnected) { del.dataset.arm = '0'; del.textContent = '삭제'; }
         }, 3500);
       }
+    }
+  });
+
+  /* 사진 — 상세에서 나중에 더 붙이기 */
+  el.detailBody.addEventListener('change', async (e) => {
+    if (e.target.id !== 'dPhotoInput') return;
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    const cur = S.items.find((x) => x.id === el.detail.dataset.id);
+    if (!cur || !files.length) return;
+    const btn = document.getElementById('btnDetailPhotoAdd');
+    if (btn) { btn.disabled = true; btn.textContent = '넣는 중…'; }
+    const added = await addPhotoFiles(files, cur.photos, null);
+    if (added) {
+      touch(cur);
+      openDetail(cur.id);
+      toast(`사진 ${added}장을 넣었어요`);
+    } else if (btn && btn.isConnected) {
+      btn.disabled = false;
+      btn.textContent = '＋ 사진';
     }
   });
 
