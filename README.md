@@ -49,6 +49,8 @@ JS/CSS 를 고쳐 올릴 때는 `sw.js` 의 `VERSION` 을 함께 올려 주세�
 `scheduled-actions/📝-회의록-노션-정리·투두-반영/`
 
 1. `check.sh` 가 `status == "pending"` 인 항목이 있을 때만 실행을 엽니다(없으면 AI 호출 없이 종료).
+   사진이 붙은 회의록은 한 건이 1MB 를 넘을 수 있어, `tools/check_pending.sh` 처럼
+   `items.json?shallow=true` 로 id 목록만 받고 항목별 `status` 만 확인하는 방식이 안전합니다.
 2. `meetingnotes_cli.py pending --json` 으로 복호화 → 회의 내용을 읽고 정리.
 3. 노션 회의록 DB에 페이지 생성 (`- [ ]` 체크박스 투두리스트 + 원문 토글).
 4. 각 할 일을 구글 캘린더 · 틱틱 · 캘린더 투두 앱에 등록.
